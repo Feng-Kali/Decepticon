@@ -15,36 +15,64 @@ the obligation list; the map and the contract do not close an obligation.
 
 ## Open
 
-### Windows event log append
-
-- Source: #1747. Python only runs inside Linux containers; the Rust runtime
-  runs natively on Windows for the desktop app, so it must provide the event
-  log there itself.
-- Rust: `event_log.rs` `open_event_file` returns `Unsupported` on non-unix, so
-  event logging and summaries fail on native Windows.
-- Closed by: link-safe append on Windows (reject reparse points, single link,
-  serialized writes), tested on native Windows.
-
 ### Telemetry
 
 - Source: maintainer decision 2026-12-25 (#1797, #1805). Python emits
   structural events and, with basic consent, masked trajectory steps, with
   fail-closed Tier-C scanning. Off ships nothing. A stored `research` value
   maps to basic.
-- Rust: no telemetry.
+- Rust: the event-log path ships structural events and, with basic consent,
+  masked trajectory steps. `research` maps to basic. Off ships nothing.
+  Finding and OPPLAN ground-truth emitters now match the Python
+  `record_finding` and `record_phase` payloads on
+  `validate_workspace_finding` and `update_objective`. The unattached
+  Quantum `validate_finding` tool now emits the same finding payload
+  after a graph persist. Unattached Quantum tools `bounty_scope_check`
+  and `format_bounty_report` now exist in `research/bounty.rs` and match
+  the Python bounty JSON, graph, markdown, and `record_finding` payload.
+  They are not registered on live role inventories. This does not close
+  Telemetry: remaining emitters and gateway-schema verification are
+  still open.
 - Closed by: Rust emits the same event schema under the same consent states and
   Tier-C scanning, verified against the gateway schema.
+
+## Closed
 
 ### Claude OAuth refusal as `content_filter`
 
 - Source: #1456, #1822. The shared LiteLLM handler now reports refusals as
-  `finish_reason: content_filter` with `stop_details`.
-- Rust: expected to raise `ContentFilterFinishReasonError` on
-  `content_filter`; not yet exercised end to end.
-- Closed by: a Rust run against a refusal response surfaces the content-filter
-  error instead of an empty turn.
+  `finish_reason: content_filter` with `stop_details`. Maintainer decision:
+  ordinary invoke and stream match Python.
+- Closed by: `runtime/quantum-agent/tests/content_filter_refusal.rs`
+  `ordinary_invoke_and_stream_keep_content_filter_refusal` starts the real
+  `server` binary against a loopback OpenAI mock of a Claude OAuth-style
+  refusal. The mock returns empty assistant content and
+  `finish_reason: content_filter`. A streamed refusal uses a LiteLLM-shaped
+  final chunk with `delta: {}`. `POST /runs/wait` with
+  `assistant_id: decepticon` returns HTTP 200, an empty AI turn, and
+  `finish_reason: content_filter`; the mock sees `stream: false`.
+  `POST /runs/stream` with `stream_mode: ["values", "messages"]` returns
+  HTTP 200, a last `values` AI message that is empty with
+  `finish_reason: content_filter`, and no error event; the mock sees
+  `stream: true`. Neither path raises `ContentFilterFinishReasonError`.
+  Structured parse and HTTP 400 `content_filter` stay out of scope.
 
-## Closed
+### Windows event log append
+
+- Source: #1747. Python only runs inside Linux containers; the Rust runtime
+  runs natively on Windows for the desktop app, so it must provide the event
+  log there itself.
+- Closed by: `event_log.rs` `open_event_file` on Windows opens with
+  `FILE_FLAG_OPEN_REPARSE_POINT`, then rejects a non-file, a link count other
+  than 1, and `FILE_ATTRIBUTE_REPARSE_POINT`. `append_line` takes `file.lock()`
+  around the write. On native Windows `6c6d52a0`, an independent recheck ran
+  `cargo +1.100 test --locked --lib event_log` and printed `27 passed`. That
+  filter also ran telemetry tests under `event_log` and
+  `proxy_key::tests::refusal_and_event_log_omit_both_keys`. Named reruns passed
+  `symlink_cannot_redirect_event_writes`,
+  `hard_link_cannot_redirect_event_writes`, and
+  `concurrent_writers_leave_complete_json_lines`. The same host printed
+  `6 passed` for `cargo +1.100 test --locked --lib summarization`.
 
 ### Operator-configurable LLM timeout
 

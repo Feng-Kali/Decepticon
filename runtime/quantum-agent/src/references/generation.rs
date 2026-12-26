@@ -1,3 +1,5 @@
+#[cfg(test)]
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -83,45 +85,52 @@ fn publishing(root: &Path, slug: &str) -> bool {
 
 #[cfg(test)]
 struct PublishWindowPause {
-    root: PathBuf,
     arrived: std::sync::Arc<(Mutex<bool>, Condvar)>,
     release: std::sync::Arc<(Mutex<bool>, Condvar)>,
 }
 
 #[cfg(test)]
-static PUBLISH_WINDOW_PAUSE: Mutex<Option<PublishWindowPause>> = Mutex::new(None);
+static PUBLISH_WINDOW_PAUSE: LazyLock<Mutex<HashMap<PathBuf, PublishWindowPause>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[cfg(test)]
-pub(super) struct PublishWindowPauseGuard;
+pub(super) struct PublishWindowPauseGuard {
+    root: PathBuf,
+}
 
 #[cfg(test)]
 impl Drop for PublishWindowPauseGuard {
     fn drop(&mut self) {
-        *PUBLISH_WINDOW_PAUSE
+        PUBLISH_WINDOW_PAUSE
             .lock()
-            .expect("publish window pause mutex") = None;
+            .expect("publish window pause mutex")
+            .remove(&self.root);
     }
 }
 
 #[cfg(test)]
 pub(super) fn install_publish_window_pause(root: &Path) -> PublishWindowPauseGuard {
     let root = root.canonicalize().expect("publish pause root");
-    *PUBLISH_WINDOW_PAUSE
+    PUBLISH_WINDOW_PAUSE
         .lock()
-        .expect("publish window pause mutex") = Some(PublishWindowPause {
-        root,
-        arrived: std::sync::Arc::new((Mutex::new(false), Condvar::new())),
-        release: std::sync::Arc::new((Mutex::new(false), Condvar::new())),
-    });
-    PublishWindowPauseGuard
+        .expect("publish window pause mutex")
+        .insert(
+            root.clone(),
+            PublishWindowPause {
+                arrived: std::sync::Arc::new((Mutex::new(false), Condvar::new())),
+                release: std::sync::Arc::new((Mutex::new(false), Condvar::new())),
+            },
+        );
+    PublishWindowPauseGuard { root }
 }
 
 #[cfg(test)]
-pub(super) fn wait_for_publish_window_pause() {
+pub(super) fn wait_for_publish_window_pause(root: &Path) {
+    let root = root.canonicalize().expect("publish pause root");
     let arrived = PUBLISH_WINDOW_PAUSE
         .lock()
         .expect("publish window pause mutex")
-        .as_ref()
+        .get(&root)
         .expect("publish pause installed")
         .arrived
         .clone();
@@ -133,11 +142,12 @@ pub(super) fn wait_for_publish_window_pause() {
 }
 
 #[cfg(test)]
-pub(super) fn release_publish_window_pause() {
+pub(super) fn release_publish_window_pause(root: &Path) {
+    let root = root.canonicalize().expect("publish pause root");
     let release = PUBLISH_WINDOW_PAUSE
         .lock()
         .expect("publish window pause mutex")
-        .as_ref()
+        .get(&root)
         .expect("publish pause installed")
         .release
         .clone();
@@ -155,9 +165,9 @@ fn pause_publish_window(root: &Path) {
         let guard = PUBLISH_WINDOW_PAUSE
             .lock()
             .expect("publish window pause mutex");
-        guard.as_ref().and_then(|pause| {
-            (pause.root == root).then(|| (pause.arrived.clone(), pause.release.clone()))
-        })
+        guard
+            .get(&root)
+            .map(|pause| (pause.arrived.clone(), pause.release.clone()))
     };
     let Some((arrived, release)) = pause else {
         return;
@@ -239,11 +249,13 @@ pub(super) fn copy_checkout(source: &Path, destination: &Path) -> Result<(), Str
                 .to_path_buf();
             let target = destination.join(relative);
             if metadata.file_type().is_symlink() {
-                let link = fs::read_link(entry.path())
-                    .map_err(|error| format!("cannot stage reference checkout: {error}"))?;
                 #[cfg(unix)]
-                std::os::unix::fs::symlink(&link, &target)
-                    .map_err(|error| format!("cannot stage reference checkout: {error}"))?;
+                {
+                    let link = fs::read_link(entry.path())
+                        .map_err(|error| format!("cannot stage reference checkout: {error}"))?;
+                    std::os::unix::fs::symlink(&link, &target)
+                        .map_err(|error| format!("cannot stage reference checkout: {error}"))?;
+                }
                 #[cfg(not(unix))]
                 return Err("reference checkout symlink staging is unsupported".into());
             } else if metadata.is_dir() {
