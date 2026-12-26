@@ -652,9 +652,11 @@ mod tests {
         assert_eq!(selected["decepticon"].primary, "anthropic/claude-opus-4-8");
         assert_eq!(selected["recon"].primary, "anthropic/claude-haiku-4-5");
         assert_eq!(selected["recon"].fallbacks, ["openai/gpt-5-nano"]);
-        assert!(RoleModelCatalog::builtin()
-            .resolve_with_routes(&fixture(&[]), &BTreeSet::new())
-            .is_err());
+        assert!(
+            RoleModelCatalog::builtin()
+                .resolve_with_routes(&fixture(&[]), &BTreeSet::new())
+                .is_err()
+        );
     }
 
     #[test]
@@ -783,10 +785,12 @@ mod tests {
 
     #[test]
     fn absent_credentials_fail_before_model_call() {
-        assert!(RoleModelCatalog::builtin()
-            .resolve(&fixture(&[]))
-            .unwrap_err()
-            .contains("no configured model"));
+        assert!(
+            RoleModelCatalog::builtin()
+                .resolve(&fixture(&[]))
+                .unwrap_err()
+                .contains("no configured model")
+        );
     }
 
     #[test]
@@ -804,12 +808,14 @@ mod tests {
             selected["decepticon"].primary,
             "bedrock/anthropic.claude-opus-4-7"
         );
-        assert!(RoleModelCatalog::builtin()
-            .resolve(&fixture(&[
-                ("DECEPTICON_AUTH_PRIORITY", "bedrock_api"),
-                ("AWS_ACCESS_KEY_ID", access)
-            ]))
-            .is_err());
+        assert!(
+            RoleModelCatalog::builtin()
+                .resolve(&fixture(&[
+                    ("DECEPTICON_AUTH_PRIORITY", "bedrock_api"),
+                    ("AWS_ACCESS_KEY_ID", access)
+                ]))
+                .is_err()
+        );
 
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("gcp.json");
@@ -828,9 +834,11 @@ mod tests {
             "vertex_ai/claude-opus-4-7@latest"
         );
         std::fs::write(&path, "not-json").unwrap();
-        assert!(RoleModelCatalog::builtin()
-            .resolve(&fixture(&gcp_env))
-            .is_err());
+        assert!(
+            RoleModelCatalog::builtin()
+                .resolve(&fixture(&gcp_env))
+                .is_err()
+        );
     }
 
     #[test]
@@ -922,9 +930,11 @@ mod tests {
             ("LMSTUDIO_API_BASE", "your-lmstudio-base-here"),
             ("LMSTUDIO_MODEL", "qwen2.5-coder-7b-instruct"),
         ]);
-        assert!(RoleModelCatalog::builtin()
-            .resolve(&placeholder_base)
-            .is_err());
+        assert!(
+            RoleModelCatalog::builtin()
+                .resolve(&placeholder_base)
+                .is_err()
+        );
 
         // Base only: default model. Model only: default base.
         let base_only = fixture(&[
