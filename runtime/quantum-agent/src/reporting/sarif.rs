@@ -1017,6 +1017,7 @@ fn parse_py_json(text: &str) -> Result<PyJson, ()> {
     let mut parser = Parser {
         chars: text.chars().collect(),
         index: 0,
+        depth: 0,
     };
     parser.skip();
     let value = parser.value()?;
@@ -1030,6 +1031,7 @@ fn parse_py_json(text: &str) -> Result<PyJson, ()> {
 struct Parser {
     chars: Vec<char>,
     index: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -1063,6 +1065,18 @@ impl Parser {
             Some('-') | Some('0'..='9') => self.number(),
             _ => Err(()),
         }
+    }
+
+    /// A value inside an array or object. Too deep a file would overflow the
+    /// stack, so it counts as malformed.
+    fn nested(&mut self) -> Result<PyJson, ()> {
+        self.depth += 1;
+        if self.depth > crate::python_tool::MAX_JSON_DEPTH {
+            return Err(());
+        }
+        let value = self.value()?;
+        self.depth -= 1;
+        Ok(value)
     }
 
     fn literal(&mut self, text: &str, value: PyJson) -> Result<PyJson, ()> {
@@ -1136,7 +1150,7 @@ impl Parser {
             return Ok(PyJson::Array(items));
         }
         loop {
-            items.push(self.value()?);
+            items.push(self.nested()?);
             self.skip();
             match self.bump() {
                 Some(',') => {
@@ -1166,7 +1180,7 @@ impl Parser {
             if self.bump() != Some(':') {
                 return Err(());
             }
-            let value = self.value()?;
+            let value = self.nested()?;
             if let Some(existing) = entries.iter_mut().find(|(name, _)| name == &key) {
                 existing.1 = value;
             } else {
@@ -2346,5 +2360,12 @@ mod tests {
             SARIF_SCHEMA,
             "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
         );
+    }
+
+    #[test]
+    fn deeply_nested_json_is_refused() {
+        let nested = |levels: usize| "[".repeat(levels) + &"]".repeat(levels);
+        assert!(parse_py_json(&nested(100)).is_ok());
+        assert!(parse_py_json(&nested(100_000)).is_err());
     }
 }
